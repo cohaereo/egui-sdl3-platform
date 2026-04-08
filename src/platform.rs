@@ -9,20 +9,16 @@ use crate::conversions::ToEguiKey;
 /// The sdl3 platform for egui
 pub struct Platform {
     // The cursors for the platform
-    cursor: Option<Cursor>,
-    system_cursor: SystemCursor,
+    pub cursor: Option<Cursor>,
+    pub system_cursor: SystemCursor,
     // The position of the mouse pointer
-    pointer_pos: Pos2,
+    pub pointer_pos: Pos2,
     // The egui modifiers
-    modifiers: Modifiers,
+    pub modifiers: Modifiers,
     // The raw input
-    raw_input: egui::RawInput,
-
-    start_time: std::time::Instant,
-    pixels_per_point: f32,
-
-    // The egui context
-    egui_ctx: egui::Context,
+    pub raw_input: egui::RawInput,
+    pub start_time: std::time::Instant,
+    pub pixels_per_point: f32,
 }
 
 impl Platform {
@@ -47,13 +43,17 @@ impl Platform {
             },
             pixels_per_point: 1.0,
             modifiers: Modifiers::default(),
-            egui_ctx: egui::Context::default(),
             start_time: std::time::Instant::now(),
         })
     }
 
-    /// Handle a sdl3 event
-    pub fn handle_event(&mut self, event: &Event, video: &sdl3::VideoSubsystem) {
+    /// Handle a sdl3 event, returns if it was consumed
+    pub fn handle_event(
+        &mut self,
+        event: &Event,
+        video: &sdl3::VideoSubsystem,
+        egui_ctx: &egui::Context,
+    ) -> bool {
         match event {
             // Handle reizing
             Event::Window {
@@ -67,6 +67,7 @@ impl Platform {
                         y: *h as f32,
                     },
                 ));
+                false
             }
             // Handle the mouse button being held down
             Event::MouseButtonDown { mouse_btn, .. } => {
@@ -84,7 +85,7 @@ impl Platform {
                         modifiers: self.modifiers,
                     });
                 }
-                self.egui_ctx.wants_pointer_input();
+                egui_ctx.egui_wants_pointer_input()
             }
             // Handle the mouse button being released
             Event::MouseButtonUp { mouse_btn, .. } => {
@@ -102,7 +103,7 @@ impl Platform {
                         modifiers: self.modifiers,
                     });
                 }
-                self.egui_ctx.wants_pointer_input();
+                egui_ctx.egui_wants_pointer_input()
             }
             // Handle mouse motion
             Event::MouseMotion { x, y, .. } => {
@@ -111,7 +112,7 @@ impl Platform {
                 self.raw_input
                     .events
                     .push(egui::Event::PointerMoved(self.pointer_pos));
-                self.egui_ctx.wants_pointer_input();
+                egui_ctx.egui_wants_pointer_input()
             }
             // Handle the mouse scrolling
             Event::MouseWheel { x, y, .. } => {
@@ -122,13 +123,17 @@ impl Platform {
                     unit: egui::MouseWheelUnit::Point,
                     delta,
                     modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
                 });
-                self.egui_ctx.wants_pointer_input();
+                egui_ctx.egui_wants_pointer_input()
             }
 
             // Handle a key being pressed
             Event::KeyDown {
-                keycode, keymod, ..
+                keycode,
+                keymod,
+                repeat,
+                ..
             } => {
                 // Make sure there is a keycode
                 if let Some(keycode) = keycode {
@@ -172,16 +177,19 @@ impl Platform {
                             key,
                             physical_key: Some(key),
                             pressed: true,
-                            repeat: false,
+                            repeat: *repeat,
                             modifiers: self.modifiers,
                         });
                     }
                 }
-                self.egui_ctx.wants_keyboard_input();
+                egui_ctx.egui_wants_keyboard_input()
             }
             // Handle a key being released
             Event::KeyUp {
-                keycode, keymod, ..
+                keycode,
+                keymod,
+                repeat,
+                ..
             } => {
                 // Make sure there is a keycode
                 if let Some(keycode) = keycode {
@@ -209,54 +217,42 @@ impl Platform {
                             key,
                             physical_key: Some(key),
                             pressed: false,
-                            repeat: false,
+                            repeat: *repeat,
                             modifiers: self.modifiers,
                         });
                     }
                 }
-                self.egui_ctx.wants_keyboard_input();
+                egui_ctx.egui_wants_keyboard_input()
             }
             // Handle text input
             Event::TextInput { text, .. } => {
                 self.raw_input.events.push(egui::Event::Text(text.clone()));
-                self.egui_ctx.wants_keyboard_input();
+                egui_ctx.egui_wants_keyboard_input()
             }
 
-            _ => {}
+            _ => false,
         }
     }
 
-    pub fn context(&self) -> &egui::Context {
-        &self.egui_ctx
-    }
-
-    /// Return the processed context
-    pub fn begin_frame(&mut self, window: &sdl3::video::Window) -> egui::Context {
+    pub fn begin_frame(&mut self, window: &sdl3::video::Window, egui_ctx: &egui::Context) {
         let screen_size = window.size();
         self.pixels_per_point = window.display_scale();
         // Set the pixels per point
-        self.egui_ctx.set_pixels_per_point(self.pixels_per_point);
+        egui_ctx.set_pixels_per_point(self.pixels_per_point);
         self.raw_input.screen_rect = Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::vec2(screen_size.0 as f32, screen_size.1 as f32) / self.pixels_per_point,
         ));
         self.raw_input.time = Some(self.start_time.elapsed().as_secs_f64());
-
-        // Begin the frame
-        self.egui_ctx.begin_pass(self.raw_input.take());
-        // Return the ctx
-        self.egui_ctx.clone()
     }
 
-    /// Stop drawing the egui frame and return the full output
+    /// Stop drawing the egui frame and handle the egui::PlatformOutput
     pub fn end_frame(
         &mut self,
-        video: &mut sdl3::VideoSubsystem,
-    ) -> crate::Result<egui::FullOutput> {
-        // Get the egui output
-        let output = self.egui_ctx.end_pass();
-
-        for c in &output.platform_output.commands {
+        video: &sdl3::VideoSubsystem,
+        platform_output: &egui::PlatformOutput,
+    ) -> crate::Result<()> {
+        for c in &platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = c {
                 if let Err(e) = video.clipboard().set_clipboard_text(text) {
                     log::error!("Failed to assign text to clipboard: {}", e);
@@ -266,7 +262,7 @@ impl Platform {
 
         if let Some(cursor) = &mut self.cursor {
             // Update the cursor icon
-            let new_cursor = match output.platform_output.cursor_icon {
+            let new_cursor = match platform_output.cursor_icon {
                 egui::CursorIcon::Crosshair => SystemCursor::Crosshair,
                 egui::CursorIcon::Default => SystemCursor::Arrow,
                 egui::CursorIcon::Grab => SystemCursor::Hand,
@@ -290,12 +286,6 @@ impl Platform {
             }
         }
 
-        Ok(output)
-    }
-
-    /// Tessellate the egui frame
-    pub fn tessellate(&self, full_output: &egui::FullOutput) -> Vec<egui::ClippedPrimitive> {
-        self.egui_ctx
-            .tessellate(full_output.shapes.clone(), self.egui_ctx.pixels_per_point())
+        Ok(())
     }
 }

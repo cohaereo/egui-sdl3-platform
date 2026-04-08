@@ -1,8 +1,8 @@
 [package]
 name = "egui-sdl3-platform"
-version = "0.1.1"
+version = "0.2.1"
 edition = "2021"
-authors = ["cohaereo <cohae@cohae.dev>"]
+authors = ["cohaereo <cohae@cohae.dev>", "ErikWDev <ErikWDev@gmail.com>"]
 description = "SDL3 platform integration for egui"
 homepage = "https://github.com/cohaereo/egui-sdl3-platform"
 repository = "https://github.com/cohaereo/egui-sdl3-platform"
@@ -13,7 +13,7 @@ keywords = ["egui", "sdl3", "sdl", "gui", "platform"]
 include = ["**/*.rs", "Cargo.toml"]
 
 [dependencies]
-egui = "0.33.0"
-log = "0.4.28"
-sdl3 = "0.15.1"
-thiserror = "2.0.17"
+egui = "0.34"
+log = "0"
+sdl3 = "0"
+thiserror = "2"
